@@ -1,0 +1,117 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: real-estate-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: real_estate_guardian
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - real-estate-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: real-estate-cache
+    ports:
+      - "6379:6379"
+    networks:
+      - real-estate-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API (Node.js)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: real-estate-backend
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      DB_NAME: real_estate_guardian
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      IA_GUARDIAN_HOST: ia-guardian
+      IA_GUARDIAN_PORT: 8000
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    networks:
+      - real-estate-network
+    command: npm run dev
+
+  # IA Guardian (Python FastAPI)
+  ia-guardian:
+    build:
+      context: ./ia-guardian
+      dockerfile: Dockerfile
+    container_name: real-estate-ia-guardian
+    environment:
+      PORT: 8000
+      ENVIRONMENT: development
+      LOG_LEVEL: info
+      FRAUD_THRESHOLD: 0.65
+      EXTORTION_THRESHOLD: 0.70
+      PHISHING_THRESHOLD: 0.60
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./ia-guardian:/app
+    networks:
+      - real-estate-network
+    command: python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Frontend (React)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: real-estate-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      REACT_APP_API_URL: http://localhost:5000
+      REACT_APP_WS_URL: ws://localhost:5000
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    networks:
+      - real-estate-network
+    depends_on:
+      - backend
+    command: npm start
+
+networks:
+  real-estate-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local

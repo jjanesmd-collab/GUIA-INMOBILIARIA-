@@ -1,0 +1,18 @@
+{
+  "name": "real-estate-guardian",
+  "version": "1.0.0-beta",
+  "description": "Red Social Inmobiliaria + IA Guardian Anti-Fraude",
+  "scripts": {
+    "dev": "echo 'Iniciando proyecto en modo desarrollo'",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "docker:logs": "docker-compose logs -f"
+  },
+  "keywords": [
+    "real-estate",
+    "social-network",
+    "whatsapp",
+    "ai",
+    "fraud-detection"
+  ]
+}
