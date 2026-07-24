@@ -4,36 +4,58 @@ services:
   # PostgreSQL Database
   postgres:
     image: postgres:15-alpine
-    container_name: real-estate-db
+    container_name: real-estate-postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres123
       POSTGRES_DB: real_estate_guardian
+      POSTGRES_USER: guardian
+      POSTGRES_PASSWORD: guardian123
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    networks:
-      - real-estate-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U guardian"]
+      interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - guardian-network
 
   # Redis Cache
   redis:
     image: redis:7-alpine
-    container_name: real-estate-cache
+    container_name: real-estate-redis
     ports:
       - "6379:6379"
-    networks:
-      - real-estate-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - guardian-network
+
+  # IA Guardian (Python FastAPI)
+  ia-guardian:
+    build:
+      context: ./ia-guardian
+      dockerfile: Dockerfile
+    container_name: real-estate-ia-guardian
+    environment:
+      PORT: 8000
+      ENVIRONMENT: development
+      LOG_LEVEL: info
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - guardian-network
 
   # Backend API (Node.js)
   backend:
@@ -46,13 +68,18 @@ services:
       PORT: 5000
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres123
+      DB_USER: guardian
+      DB_PASSWORD: guardian123
       DB_NAME: real_estate_guardian
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      IA_GUARDIAN_HOST: ia-guardian
-      IA_GUARDIAN_PORT: 8000
+      CORS_ORIGIN: "*"
+      IA_GUARDIAN_API_URL: http://ia-guardian:8000
+      RATE_LIMIT_WINDOW: 15
+      RATE_LIMIT_MAX_REQUESTS: 100
+      WHATSAPP_PHONE_NUMBER: "+51930894004"
+      WHATSAPP_VERIFY_TOKEN: "verify_token_secret"
+      JWT_SECRET: "jwt_secret_key_change_in_production"
     ports:
       - "5000:5000"
     depends_on:
@@ -60,58 +87,49 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./backend:/app
-      - /app/node_modules
+      ia-guardian:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
-      - real-estate-network
-    command: npm run dev
+      - guardian-network
 
-  # IA Guardian (Python FastAPI)
-  ia-guardian:
-    build:
-      context: ./ia-guardian
-      dockerfile: Dockerfile
-    container_name: real-estate-ia-guardian
-    environment:
-      PORT: 8000
-      ENVIRONMENT: development
-      LOG_LEVEL: info
-      FRAUD_THRESHOLD: 0.65
-      EXTORTION_THRESHOLD: 0.70
-      PHISHING_THRESHOLD: 0.60
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./ia-guardian:/app
-    networks:
-      - real-estate-network
-    command: python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-
-  # Frontend (React)
+  # Frontend (React + Nginx)
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile
     container_name: real-estate-frontend
     ports:
-      - "3000:3000"
-    environment:
-      REACT_APP_API_URL: http://localhost:5000
-      REACT_APP_WS_URL: ws://localhost:5000
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    networks:
-      - real-estate-network
+      - "3000:80"
     depends_on:
       - backend
-    command: npm start
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - guardian-network
 
-networks:
-  real-estate-network:
-    driver: bridge
+  # Adminer (Database UI)
+  adminer:
+    image: adminer:latest
+    container_name: real-estate-adminer
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+    networks:
+      - guardian-network
 
 volumes:
   postgres_data:
     driver: local
+
+networks:
+  guardian-network:
+    driver: bridge
